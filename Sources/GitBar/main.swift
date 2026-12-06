@@ -1,4 +1,5 @@
 import AppKit
+import Sparkle
 
 private let columnWidth: CGFloat = 310
 private let rightColumnWidth: CGFloat = 310
@@ -22,10 +23,12 @@ final class GitBarPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, SPUUpdaterDelegate {
     private var panel: GitBarPanel?
     private let store = ProjectStore()
     private var controller: PopoverViewController?
+    private lazy var updaterController = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+    private var deferredUpdate: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -42,6 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.contentViewController = controller
         panel.delegate = self
         self.panel = panel
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["GITBAR_TEST_ROOT"] == nil { updaterController.startUpdater() }
+        #else
+        updaterController.startUpdater()
+        #endif
         DispatchQueue.main.async { self.showPopover() }
     }
 
@@ -59,6 +67,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) {
         if NSApp.modalWindow == nil { panel?.orderOut(nil) }
+    }
+
+    @objc func checkForUpdates() { updaterController.checkForUpdates(nil) }
+
+    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem, untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
+        guard controller?.hasRunningServers == true else { return false }
+        deferredUpdate = installHandler
+        controller?.showUpdateDeferred()
+        return true
+    }
+
+    func resumeDeferredUpdateIfIdle() {
+        guard controller?.hasRunningServers == false, let install = deferredUpdate else { return }
+        deferredUpdate = nil
+        install()
     }
 
     private func installEditMenu() {
@@ -90,99 +113,227 @@ app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
 
-struct Project: Codable, Equatable, Identifiable {
-    var id: UUID
-    var name: String
-    var path: String
-    var repoURL: String?
-    var devCommand: String
-    var localhostURL: String
-    var lastUsedAt: Date
-}
-
 final class ProjectStore {
     private let defaultsKey = "projects.v1"
     private let selectedKey = "selectedProjectID.v1"
-
+    private let overridesKey = "projectPathOverrides.v1"
+    private let queue = DispatchQueue(label: "local.gitbar.project-sync", qos: .utility)
+    private var engine: ProjectSyncEngine!
+    private var monitor: ProjectSyncMonitor!
+    private var pathOverrides: [String: String] = [:]
+    private var revision = 0
+    private var syncRequested = false
+    private var editing = false
+    private(set) var isSyncing = false
     private(set) var projects: [Project] = []
     private(set) var selectedID: UUID?
+    private(set) var syncStatus = "iCloud: Starting"
+    private(set) var projectConflicts: [ProjectConflict] = []
+    private(set) var cloudVersions: [CloudVersionOption] = []
+    var runningProjectIDs: () -> Set<UUID> = { [] }
 
     init() {
         load()
+        var local = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/GitBar", isDirectory: true)
+        #if DEBUG
+        if let root = ProcessInfo.processInfo.environment["GITBAR_TEST_ROOT"], !root.isEmpty {
+            let testRoot = URL(fileURLWithPath: root, isDirectory: true)
+            local = testRoot.appendingPathComponent(Bundle.main.bundleIdentifier ?? "fixture", isDirectory: true)
+            monitor = ProjectSyncMonitor(testRoot: testRoot) { [weak self] in self?.requestSync() }
+        } else {
+            monitor = ProjectSyncMonitor { [weak self] in self?.requestSync() }
+        }
+        #else
+        monitor = ProjectSyncMonitor { [weak self] in self?.requestSync() }
+        #endif
+        engine = ProjectSyncEngine(cloudURL: monitor.cloudURL, stateDirectory: local)
+        monitor.start()
+        requestSync()
     }
 
     var sortedProjects: [Project] {
         projects.sorted { lhs, rhs in
-            if lhs.lastUsedAt == rhs.lastUsedAt {
-                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-            }
+            if lhs.lastUsedAt == rhs.lastUsedAt { return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending }
             return lhs.lastUsedAt > rhs.lastUsedAt
         }
     }
 
     var selectedProject: Project? {
-        if let selectedID, let project = projects.first(where: { $0.id == selectedID }) {
-            return project
-        }
-        return sortedProjects.first
+        guard var project = (selectedID.flatMap { id in projects.first { $0.id == id } } ?? sortedProjects.first) else { return nil }
+        if let localPath = pathOverrides[project.id.uuidString] { project.path = localPath }
+        return project
     }
+
+    func beginEditing() -> Bool {
+        guard !isSyncing else { return false }
+        editing = true
+        return true
+    }
+    func endEditing() { editing = false; requestSync() }
 
     func select(_ project: Project) {
         guard let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
         projects[index].lastUsedAt = Date()
         selectedID = project.id
-        save()
+        saveLocal()
     }
 
     func add(path: String) -> Project {
         let url = URL(fileURLWithPath: path)
-        let project = Project(
-            id: UUID(),
-            name: url.lastPathComponent.isEmpty ? path : url.lastPathComponent,
-            path: path,
-            repoURL: "",
-            devCommand: "npm run dev",
-            localhostURL: "http://localhost:3000",
-            lastUsedAt: Date()
-        )
+        let project = Project(id: UUID(), name: url.lastPathComponent.isEmpty ? path : url.lastPathComponent,
+            path: path, repoURL: "", devCommand: "npm run dev", localhostURL: "http://localhost:3000", lastUsedAt: Date())
         projects.append(project)
         selectedID = project.id
-        save()
+        changed()
         return project
     }
 
     func update(_ project: Project) {
         guard let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
-        projects[index] = project
-        save()
+        var shared = project
+        if let override = pathOverrides[project.id.uuidString] {
+            if override != project.path { pathOverrides[project.id.uuidString] = project.path; saveOverrides() }
+            shared.path = projects[index].path
+        }
+        guard shared != projects[index] else { return }
+        projects[index] = shared
+        changed()
+    }
+
+    func setLocalPath(_ path: String, for id: UUID) {
+        pathOverrides[id.uuidString] = path
+        saveOverrides()
+        notify()
     }
 
     func removeSelected() {
         guard let selectedID else { return }
         projects.removeAll { $0.id == selectedID }
+        pathOverrides.removeValue(forKey: selectedID.uuidString)
+        saveOverrides()
         self.selectedID = sortedProjects.first?.id
-        save()
+        changed()
     }
 
     private func load() {
-        if let data = UserDefaults.standard.data(forKey: defaultsKey),
-           let decoded = try? JSONDecoder().decode([Project].self, from: data) {
-            projects = decoded
-        }
-        if let selected = UserDefaults.standard.string(forKey: selectedKey) {
-            selectedID = UUID(uuidString: selected)
+        if let data = UserDefaults.standard.data(forKey: defaultsKey), let decoded = try? JSONDecoder().decode([Project].self, from: data) { projects = decoded }
+        if let selected = UserDefaults.standard.string(forKey: selectedKey) { selectedID = UUID(uuidString: selected) }
+        pathOverrides = UserDefaults.standard.dictionary(forKey: overridesKey) as? [String: String] ?? [:]
+    }
+    private func saveLocal() {
+        if let encoded = try? JSONEncoder().encode(projects) { UserDefaults.standard.set(encoded, forKey: defaultsKey) }
+        if let selectedID { UserDefaults.standard.set(selectedID.uuidString, forKey: selectedKey) }
+        else { UserDefaults.standard.removeObject(forKey: selectedKey) }
+    }
+    private func saveOverrides() { UserDefaults.standard.set(pathOverrides, forKey: overridesKey) }
+    private func notify() { NotificationCenter.default.post(name: .gitBarProjectsChanged, object: self) }
+    private func changed() {
+        revision += 1
+        saveLocal()
+        projectConflicts = []
+        cloudVersions = []
+        requestSync()
+        notify()
+    }
+
+    func requestSync() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { [weak self] in self?.requestSync() }; return }
+        guard !editing else { syncRequested = true; return }
+        guard !isSyncing else { syncRequested = true; return }
+        // Do not repeatedly interrupt the user with the same unresolved conflict.
+        guard projectConflicts.isEmpty, cloudVersions.isEmpty else { return }
+        synchronize(choices: [:], expected: [])
+    }
+
+    func resolveProjectConflicts(_ choices: [UUID: ConflictChoice]) {
+        guard !isSyncing, !editing, !projectConflicts.isEmpty else { return }
+        synchronize(choices: choices, expected: projectConflicts)
+    }
+
+    func resolveCloudVersion(_ selected: CloudVersionOption) {
+        guard !isSyncing, !editing, !cloudVersions.isEmpty else { return }
+        let expected = cloudVersions
+        isSyncing = true
+        setStatus("iCloud: Syncing")
+        queue.async { [weak self] in
+            guard let self else { return }
+            let resolved = self.engine.resolveCloudVersion(selectedData: selected.data, expected: expected)
+            DispatchQueue.main.async {
+                self.isSyncing = false
+                if resolved { self.cloudVersions = []; self.requestSync() }
+                else { self.cloudVersions = []; self.setStatus("iCloud: Conflict changed, retrying"); self.requestSync() }
+            }
         }
     }
 
-    private func save() {
-        if let encoded = try? JSONEncoder().encode(projects) {
-            UserDefaults.standard.set(encoded, forKey: defaultsKey)
+    private func synchronize(choices: [UUID: ConflictChoice], expected: [ProjectConflict]) {
+        let snapshot = projects
+        let currentRevision = revision
+        let ready = monitor.cloudReady
+        let creationAllowed = monitor.creationAllowed
+        let protectedIDs = runningProjectIDs()
+        isSyncing = true
+        if ready { setStatus("iCloud: Syncing") }
+        queue.async { [weak self] in
+            guard let self else { return }
+            let result = self.engine.synchronize(local: snapshot, cloudReady: ready, creationAllowed: creationAllowed,
+                choices: choices, expected: expected, protectedIDs: protectedIDs)
+            DispatchQueue.main.async {
+                self.isSyncing = false
+                guard self.revision == currentRevision else {
+                    self.projectConflicts = []; self.cloudVersions = []
+                    self.syncRequested = false; self.requestSync(); return
+                }
+                switch result {
+                case let .synced(merged):
+                    self.applyMerged(merged)
+                    self.projectConflicts = []; self.cloudVersions = []
+                    self.setStatus("iCloud: Saved to Drive")
+                case let .conflicts(conflicts):
+                    self.projectConflicts = conflicts; self.cloudVersions = []
+                    self.setStatus("iCloud: Choose versions")
+                case let .cloudVersions(versions):
+                    self.cloudVersions = versions; self.projectConflicts = []
+                    self.setStatus("iCloud: Choose versions")
+                case .waitingForServer: self.setStatus("iCloud: Waiting for server to stop")
+                case .offline: self.setStatus("iCloud: Offline or waiting")
+                case let .failed(message): self.setStatus("iCloud: \(message)")
+                }
+                self.notify()
+                if self.syncRequested { self.syncRequested = false; self.requestSync() }
+            }
         }
-        if let selectedID {
-            UserDefaults.standard.set(selectedID.uuidString, forKey: selectedKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: selectedKey)
+    }
+
+    private func applyMerged(_ merged: [Project]) {
+        let oldProjects = projects
+        let oldSelected = selectedID
+        // The first import can identify the same project by path under a new ID.
+        let canonical = ProjectMerger.reconcileIDs(local: oldProjects, cloud: merged)
+        for (old, mapped) in zip(oldProjects, canonical) where old.id != mapped.id {
+            if merged.contains(where: { $0.id == mapped.id }) {
+                let newID = mapped.id
+                if oldSelected == old.id { selectedID = newID }
+                if let path = pathOverrides.removeValue(forKey: old.id.uuidString) { pathOverrides[newID.uuidString] = path }
+            }
         }
+        projects = merged.map { project in
+            var value = project
+            if let index = canonical.firstIndex(where: { $0.id == project.id }) {
+                let local = oldProjects[index]
+                value.lastUsedAt = local.lastUsedAt
+            }
+            return value
+        }
+        if let selectedID, !projects.contains(where: { $0.id == selectedID }) { self.selectedID = sortedProjects.first?.id }
+        saveLocal()
+        saveOverrides()
+    }
+
+    private func setStatus(_ status: String) {
+        guard syncStatus != status else { return }
+        syncStatus = status
+        notify()
     }
 }
 
@@ -212,6 +363,9 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
     private let logView = NSTextView()
     private let projectMenu = NSMenu()
     private let appControlMenu = NSMenu()
+    private var syncMenuItem: NSMenuItem?
+    private var reviewingConflicts = false
+    private var deferredConflictReview = false
 
     private var orderedProjects: [Project] = []
     private var pendingForceAction: PendingForceAction?
@@ -225,7 +379,18 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
     init(store: ProjectStore) {
         self.store = store
         super.init(nibName: nil, bundle: nil)
+        store.runningProjectIDs = { [weak self] in self?.runner.runningProjectIDs ?? [] }
+        runner.onServersChanged = { [weak self] in
+            self?.store.requestSync()
+            (NSApp.delegate as? AppDelegate)?.resumeDeferredUpdateIfIdle()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(projectStoreChanged), name: .gitBarProjectsChanged, object: store)
     }
+
+    var hasRunningServers: Bool { !runner.runningProjectIDs.isEmpty }
+    func showUpdateDeferred() { setStatus("Update waits for servers") }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -242,6 +407,16 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
 
     func refreshForOpen() {
         reloadProjects()
+        deferredConflictReview = false
+        store.requestSync()
+        DispatchQueue.main.async { [weak self] in self?.reviewConflictsIfNeeded() }
+    }
+
+    @objc private func projectStoreChanged() {
+        syncMenuItem?.title = store.syncStatus
+        guard isViewLoaded else { return }
+        if settingsOverlay.isHidden { reloadProjects() }
+        if view.window?.isVisible == true { reviewConflictsIfNeeded() }
     }
 
     private func buildBackground() {
@@ -458,6 +633,18 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         projectMenu.addItem(removeItem)
 
         appControlMenu.autoenablesItems = false
+        let syncStatus = NSMenuItem(title: store.syncStatus, action: nil, keyEquivalent: "")
+        syncStatus.isEnabled = false
+        syncMenuItem = syncStatus
+        appControlMenu.addItem(syncStatus)
+        let syncItem = NSMenuItem(title: "Sync / Review Conflicts…", action: #selector(syncOrReview), keyEquivalent: "")
+        syncItem.target = self
+        appControlMenu.addItem(syncItem)
+        appControlMenu.addItem(.separator())
+        let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates), keyEquivalent: "")
+        updateItem.target = NSApp.delegate
+        updateItem.isEnabled = true
+        appControlMenu.addItem(updateItem)
         let restartItem = NSMenuItem(title: "Restart", action: #selector(restartApp), keyEquivalent: "")
         restartItem.target = self
         restartItem.isEnabled = true
@@ -749,6 +936,8 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
     }
 
     @objc private func addProject() {
+        guard store.beginEditing() else { setStatus("Syncing, try again"); return }
+        defer { store.endEditing() }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -782,6 +971,11 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
     }
 
     @objc private func removeProject() {
+        guard !store.isSyncing else { setStatus("Syncing, try again"); return }
+        if let project = store.selectedProject, runner.runningProjectIDs.contains(project.id) {
+            setStatus("Stop server first")
+            return
+        }
         store.removeSelected()
         reloadProjects()
         setStatus("Removed")
@@ -789,6 +983,7 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
 
     @objc private func openProjectSettings() {
         guard currentProject() != nil else { return }
+        guard store.beginEditing() else { setStatus("Syncing, try again"); return }
         rootStack.isHidden = true
         settingsOverlay.isHidden = false
         view.window?.makeFirstResponder(nameField)
@@ -796,10 +991,11 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
     }
 
     @objc private func closeProjectSettings() {
+        view.window?.makeFirstResponder(nil)
         persistCurrentFields()
         settingsOverlay.isHidden = true
         rootStack.isHidden = false
-        view.window?.makeFirstResponder(nil)
+        store.endEditing()
         setStatus("Ready")
     }
 
@@ -983,6 +1179,7 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
 
     @objc private func startLocalhost() {
         persistCurrentFields()
+        guard !store.isSyncing else { setStatus("Syncing, try again"); return }
         guard let project = currentProject(), !project.devCommand.isEmpty else {
             setStatus("No Dev")
             return
@@ -992,6 +1189,7 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
                 self?.appendLog(output)
             }
             setStatus("LH Started")
+            store.requestSync()
             appendLog("$ \(project.devCommand)\n")
         } catch {
             setStatus("Start Failed")
@@ -1003,11 +1201,19 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         guard let project = currentProject() else { return }
         runner.stopServer(project: project)
         setStatus("LH Stopped")
+        store.requestSync()
     }
 
     @objc private func showAppControlMenu(_ sender: NSControl) {
         appControlMenu.items.forEach { $0.isEnabled = true }
+        syncMenuItem?.isEnabled = false
         NSMenu.popUpContextMenu(appControlMenu, with: NSApp.currentEvent ?? NSEvent(), for: sender)
+    }
+
+    @objc private func syncOrReview() {
+        deferredConflictReview = false
+        if store.projectConflicts.isEmpty && store.cloudVersions.isEmpty { store.requestSync() }
+        else { reviewConflictsIfNeeded() }
     }
 
     @objc private func restartApp() {
@@ -1189,8 +1395,95 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         let project = orderedProjects[row]
         store.select(project)
         reloadProjects()
+        if let selected = store.selectedProject { promptForMissingFolder(selected) }
         projectsPage?.isHidden = true
         actionsPage?.isHidden = false
+    }
+
+    private func promptForMissingFolder(_ project: Project) {
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: project.path, isDirectory: &isDirectory), isDirectory.boolValue { return }
+        let alert = NSAlert()
+        alert.messageText = "Project folder not found"
+        alert.informativeText = "GitBar could not find the folder for \(project.name) on this Mac:\n\(project.path)\n\nChoose its location here, or continue and locate it later."
+        alert.addButton(withTitle: "Choose Folder…")
+        alert.addButton(withTitle: "Later")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.allowsMultipleSelection = false
+        picker.prompt = "Choose"
+        if picker.runModal() == .OK, let url = picker.url {
+            store.setLocalPath(url.path, for: project.id)
+            if let updated = store.selectedProject { populateFields(updated) }
+        }
+    }
+
+    private func reviewConflictsIfNeeded() {
+        guard !reviewingConflicts, !deferredConflictReview, !store.isSyncing,
+              settingsOverlay.isHidden, view.window?.isVisible == true, NSApp.modalWindow == nil else { return }
+        guard !store.projectConflicts.isEmpty || !store.cloudVersions.isEmpty else { return }
+        reviewingConflicts = true
+        defer { reviewingConflicts = false }
+
+        if !store.cloudVersions.isEmpty {
+            let versions = store.cloudVersions
+            let alert = NSAlert()
+            alert.messageText = "Choose an iCloud version"
+            alert.informativeText = "iCloud has multiple versions of your project list. Choose one; the other versions will be backed up before syncing."
+            let popup = NSPopUpButton(frame: NSRect(x: 0, y: 145, width: 420, height: 26), pullsDown: false)
+            let formatter = DateFormatter()
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .short
+            for (index, version) in versions.enumerated() {
+                let date = version.modified.map { formatter.string(from: $0) } ?? "Unknown date"
+                popup.addItem(withTitle: "\(index + 1). \(version.isCurrent ? "Current" : "Other") — \(date), \(version.projects.count) projects")
+            }
+            let summary = versions.enumerated().map { index, version in
+                let entries = version.projects.map { "• \($0.name) — \($0.path)\n  Git: \($0.repoURL ?? "")\n  Dev: \($0.devCommand)   URL: \($0.localhostURL)" }.joined(separator: "\n")
+                return "Version \(index + 1):\n\(entries.isEmpty ? "(empty)" : entries)"
+            }.joined(separator: "\n\n")
+            let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 125))
+            text.isEditable = false
+            text.string = summary
+            text.font = .systemFont(ofSize: 11)
+            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 135))
+            scroll.hasVerticalScroller = true
+            scroll.documentView = text
+            let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 175))
+            accessory.addSubview(popup)
+            accessory.addSubview(scroll)
+            alert.accessoryView = accessory
+            alert.addButton(withTitle: "Use Selected")
+            alert.addButton(withTitle: "Later")
+            guard alert.runModal() == .alertFirstButtonReturn, versions.indices.contains(popup.indexOfSelectedItem) else {
+                deferredConflictReview = true; return
+            }
+            store.resolveCloudVersion(versions[popup.indexOfSelectedItem])
+            return
+        }
+
+        let conflicts = store.projectConflicts
+        var choices: [UUID: ConflictChoice] = [:]
+        for conflict in conflicts {
+            func details(_ project: Project?) -> String {
+                guard let project else { return "Deleted" }
+                return "Name: \(project.name)\nPath: \(project.path)\nGit: \(project.repoURL ?? "")\nDev: \(project.devCommand)\nURL: \(project.localhostURL)"
+            }
+            let alert = NSAlert()
+            alert.messageText = "Choose a project version"
+            alert.informativeText = "This Mac:\n\(details(conflict.local))\n\niCloud:\n\(details(conflict.cloud))"
+            alert.addButton(withTitle: "Use This Mac")
+            alert.addButton(withTitle: "Use iCloud")
+            alert.addButton(withTitle: "Later")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: choices[conflict.id] = .local
+            case .alertSecondButtonReturn: choices[conflict.id] = .cloud
+            default: deferredConflictReview = true; return
+            }
+        }
+        store.resolveProjectConflicts(choices)
     }
 
     @objc private func showProjects() {
@@ -1526,6 +1819,8 @@ enum CommandError: LocalizedError {
 final class CommandRunner {
     private let serversQueue = DispatchQueue(label: "GitBar.CommandRunner.servers")
     private var servers: [UUID: Process] = [:]
+    var runningProjectIDs: Set<UUID> { serversQueue.sync { Set(servers.keys) } }
+    var onServersChanged: (() -> Void)?
 
     func run(_ command: String, in path: String, completion: @escaping (Result<String, Error>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1629,6 +1924,7 @@ final class CommandRunner {
                 if self.servers[project.id] === process {
                     self.servers[project.id] = nil
                 }
+                DispatchQueue.main.async { [weak self] in self?.onServersChanged?() }
             }
             pipe.fileHandleForReading.readabilityHandler = nil
         }
@@ -1653,7 +1949,7 @@ final class CommandRunner {
     }
 
     func stopServer(project: Project) {
-        guard let process = serversQueue.sync(execute: { servers.removeValue(forKey: project.id) }) else { return }
+        guard let process = serversQueue.sync(execute: { servers[project.id] }), process.isRunning else { return }
         process.terminate()
     }
 

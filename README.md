@@ -40,6 +40,17 @@ The package installs `GitBar.app` into `/Applications`. Installer packages are l
 - Commands run in the background through `/bin/zsh -lc`.
 - Terminal is not opened or controlled visually.
 
+## Project sync and updates
+
+- Projects are synchronized using iCloud Drive at `K/GitBar/projects.json`. Sign in to the same Apple Account and enable iCloud Drive on each Mac.
+- The first synchronization preserves existing projects. If the same project has conflicting changes, GitBar asks which version to use. It also asks before resolving conflicting iCloud file versions.
+- If a project folder is missing, choose its location on that Mac. This choice stays local and does not change the path used by other Macs.
+- Changes are retained locally while iCloud is unavailable. GitBar keeps local backups before merging or replacing cloud data. A project with a running local server is not removed by sync until the server stops.
+- GitBar checks the GitHub appcast for new releases with Sparkle. An update that needs a restart is deferred while GitBar has a running local server.
+- Existing versions without Sparkle need to be updated once with an installer; subsequent releases can use the built-in updater.
+
+For a release, run `GITBAR_VERSION=1.3 ./build_update.sh` and `GITBAR_VERSION=1.3 ./build_installer.sh`. Upload the update ZIP and installer to the matching GitHub release before publishing the generated `update-build/appcast.xml` to the repository. The update archive is signed using the Sparkle key in the macOS keychain.
+
 ## Actions
 
 - `Status`: fetches remote updates, then reads `git status --short --branch`

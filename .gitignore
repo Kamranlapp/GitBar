@@ -2,6 +2,7 @@
 .build/
 .build-app/
 GitBar.app/
+update-build/
 *.pkg
 *.dSYM/
 control/*.xcodeproj/xcuserdata/
