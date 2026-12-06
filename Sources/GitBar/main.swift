@@ -42,6 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = controller
+        DispatchQueue.main.async { self.showPopover() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showPopover()
+        return true
     }
 
     private func makeStatusBarIcon() -> NSImage? {
@@ -61,15 +67,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func togglePopover() {
-        guard let button = statusItem.button else { return }
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            showPopover()
+        }
+    }
+
+    private func showPopover() {
+        guard let button = statusItem.button else { return }
+        if !popover.isShown {
             controller?.refreshForOpen()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             makePopoverBackgroundTransparent()
-            NSApp.activate(ignoringOtherApps: true)
         }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func makePopoverBackgroundTransparent() {

@@ -28,7 +28,7 @@ pkgbuild \
   --root "$STAGE_DIR" \
   --install-location "/Applications" \
   --identifier "local.gitbar" \
-  --version "0.1.0" \
+  --version "1.0.4" \
   --filter '\.DS_Store$' \
   --filter '(^|/)CVS($|/)' \
   --filter '(^|/)\.svn($|/)' \
