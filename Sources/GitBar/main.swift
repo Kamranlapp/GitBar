@@ -1,11 +1,11 @@
 import AppKit
 
-private let columnWidth: CGFloat = 150
-private let rightColumnWidth: CGFloat = 160
-private let popoverWidth = columnWidth + rightColumnWidth
+private let columnWidth: CGFloat = 310
+private let rightColumnWidth: CGFloat = 310
+private let popoverWidth = columnWidth
 private let columnContentWidth: CGFloat = columnWidth - 20
 private let projectButtonWidth: CGFloat = columnContentWidth
-private let actionButtonWidth: CGFloat = 120
+private let actionButtonWidth: CGFloat = 270
 private let controlHeight: CGFloat = 32
 private let buttonVerticalSpacing: CGFloat = 6
 private let actionButtonCount: CGFloat = 8
@@ -18,9 +18,12 @@ private let columnBottomInset: CGFloat = 12
 private let contentPanelHeight = contentVerticalInset + (actionButtonCount * controlHeight) + ((actionButtonCount - 1) * buttonVerticalSpacing) + contentVerticalInset
 private let popoverHeight = columnTopInset + headerHeight + headerContentSpacing + contentPanelHeight + columnBottomInset
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let popover = NSPopover()
+final class GitBarPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var panel: GitBarPanel?
     private let store = ProjectStore()
     private var controller: PopoverViewController?
 
@@ -28,20 +31,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.setActivationPolicy(.accessory)
         installEditMenu()
 
-        if let button = statusItem.button {
-            button.image = makeStatusBarIcon()
-            button.imagePosition = .imageOnly
-            button.title = ""
-            button.action = #selector(togglePopover)
-            button.target = self
-        }
-
         let controller = PopoverViewController(store: store)
         self.controller = controller
-        popover.contentSize = NSSize(width: popoverWidth, height: popoverHeight)
-        popover.behavior = .transient
-        popover.delegate = self
-        popover.contentViewController = controller
+        let panel = GitBarPanel(contentRect: NSRect(x: 0, y: 0, width: popoverWidth, height: popoverHeight), styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.collectionBehavior = [.transient, .moveToActiveSpace]
+        panel.contentViewController = controller
+        panel.delegate = self
+        self.panel = panel
         DispatchQueue.main.async { self.showPopover() }
     }
 
@@ -50,46 +50,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return true
     }
 
-    private func makeStatusBarIcon() -> NSImage? {
-        let sourceImage = Bundle.main.url(forResource: "GitBar", withExtension: "png")
-            .flatMap(NSImage.init(contentsOf:))
-            ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: "GitBar")
-        guard let sourceImage else { return nil }
-
-        let size = NSSize(width: 18, height: 18)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        NSBezierPath(roundedRect: NSRect(origin: .zero, size: size), xRadius: 4, yRadius: 4).addClip()
-        sourceImage.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .sourceOver, fraction: 1)
-        image.unlockFocus()
-        image.isTemplate = true
-        return image
-    }
-
-    @objc private func togglePopover() {
-        if popover.isShown {
-            popover.performClose(nil)
-        } else {
-            showPopover()
-        }
-    }
-
     private func showPopover() {
-        guard let button = statusItem.button else { return }
-        if !popover.isShown {
-            controller?.refreshForOpen()
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            makePopoverBackgroundTransparent()
-        }
+        controller?.refreshForOpen()
+        panel?.center()
         NSApp.activate(ignoringOtherApps: true)
+        panel?.makeKeyAndOrderFront(nil)
     }
 
-    private func makePopoverBackgroundTransparent() {
-        guard let window = popover.contentViewController?.view.window else { return }
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.contentView?.wantsLayer = true
-        window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
+    func windowDidResignKey(_ notification: Notification) {
+        if NSApp.modalWindow == nil { panel?.orderOut(nil) }
     }
 
     private func installEditMenu() {
@@ -223,6 +192,8 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
 
     private let backgroundEffect = NSVisualEffectView()
     private let rootStack = NSStackView()
+    private var projectsPage: NSView?
+    private var actionsPage: NSView?
     private let settingsOverlay = NSView()
     private let forceActionOverlay = NSView()
     private let forceActionTitleLabel = NSTextField(labelWithString: "")
@@ -274,10 +245,12 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
     }
 
     private func buildBackground() {
-        backgroundEffect.material = .menu
+        backgroundEffect.material = .popover
         backgroundEffect.blendingMode = .behindWindow
         backgroundEffect.state = .active
-        backgroundEffect.alphaValue = 0.0
+        backgroundEffect.wantsLayer = true
+        backgroundEffect.layer?.cornerRadius = 20
+        backgroundEffect.layer?.masksToBounds = true
         backgroundEffect.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(backgroundEffect)
 
@@ -304,12 +277,17 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
 
         let left = buildProjectColumn()
         let right = buildActionColumn()
-        rootStack.addArrangedSubview(left)
-        rootStack.addArrangedSubview(right)
+        projectsPage = left
+        actionsPage = right
+        rootStack.addSubview(left)
+        rootStack.addSubview(right)
+        right.isHidden = true
 
         NSLayoutConstraint.activate([
-            left.widthAnchor.constraint(equalToConstant: columnWidth),
-            right.widthAnchor.constraint(equalToConstant: rightColumnWidth)
+            left.leadingAnchor.constraint(equalTo: rootStack.leadingAnchor), left.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
+            left.topAnchor.constraint(equalTo: rootStack.topAnchor), left.bottomAnchor.constraint(equalTo: rootStack.bottomAnchor),
+            right.leadingAnchor.constraint(equalTo: rootStack.leadingAnchor), right.trailingAnchor.constraint(equalTo: rootStack.trailingAnchor),
+            right.topAnchor.constraint(equalTo: rootStack.topAnchor), right.bottomAnchor.constraint(equalTo: rootStack.bottomAnchor)
         ])
 
         buildSettingsOverlay()
@@ -351,7 +329,7 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         ]
         settingRows.forEach { settingsStack.addArrangedSubview($0) }
 
-        let doneButton = actionButton("Done", #selector(closeProjectSettings))
+        let doneButton = actionButton("‹ Back", #selector(closeProjectSettings))
         doneButton.translatesAutoresizingMaskIntoConstraints = false
 
         contentPanel.addSubview(settingsStack)
@@ -448,9 +426,13 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = NSTextField(labelWithString: "Projects")
+        let title = NSTextField(labelWithString: "GitBar")
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         title.translatesAutoresizingMaskIntoConstraints = false
+        let icon = NSImageView()
+        icon.image = Bundle.main.url(forResource: "GitBar", withExtension: "png").flatMap(NSImage.init(contentsOf:))
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.translatesAutoresizingMaskIntoConstraints = false
 
         let powerButton = PowerButton(target: self, action: #selector(showAppControlMenu))
         powerButton.toolTip = "App Controls"
@@ -463,6 +445,7 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         let header = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(powerButton)
+        header.addSubview(icon)
         header.addSubview(title)
         header.addSubview(addButton)
 
@@ -493,8 +476,16 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         projectStack.orientation = .vertical
         projectStack.alignment = .centerX
         projectStack.spacing = buttonVerticalSpacing
-        projectStack.translatesAutoresizingMaskIntoConstraints = false
-        contentPanel.addSubview(projectStack)
+        projectStack.translatesAutoresizingMaskIntoConstraints = true
+        let projectScroller = NSScrollView()
+        projectScroller.translatesAutoresizingMaskIntoConstraints = false
+        projectScroller.drawsBackground = false
+        projectScroller.borderType = .noBorder
+        projectScroller.hasVerticalScroller = true
+        projectScroller.autohidesScrollers = true
+        projectScroller.hasHorizontalScroller = false
+        projectScroller.documentView = projectStack
+        contentPanel.addSubview(projectScroller)
 
         container.addSubview(header)
         container.addSubview(contentPanel)
@@ -510,6 +501,9 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
             powerButton.heightAnchor.constraint(equalToConstant: 18),
             title.centerXAnchor.constraint(equalTo: header.centerXAnchor),
             title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            icon.trailingAnchor.constraint(equalTo: title.leadingAnchor, constant: -6),
+            icon.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18), icon.heightAnchor.constraint(equalToConstant: 18),
             addButton.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             addButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             addButton.widthAnchor.constraint(equalToConstant: 18),
@@ -520,9 +514,10 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
             contentPanel.topAnchor.constraint(equalTo: header.bottomAnchor, constant: headerContentSpacing),
             contentPanel.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -columnBottomInset),
 
-            projectStack.leadingAnchor.constraint(equalTo: contentPanel.leadingAnchor),
-            projectStack.trailingAnchor.constraint(equalTo: contentPanel.trailingAnchor),
-            projectStack.topAnchor.constraint(equalTo: contentPanel.topAnchor, constant: contentVerticalInset)
+            projectScroller.leadingAnchor.constraint(equalTo: contentPanel.leadingAnchor),
+            projectScroller.trailingAnchor.constraint(equalTo: contentPanel.trailingAnchor),
+            projectScroller.topAnchor.constraint(equalTo: contentPanel.topAnchor, constant: contentVerticalInset),
+            projectScroller.bottomAnchor.constraint(equalTo: contentPanel.bottomAnchor, constant: -contentVerticalInset)
         ])
 
         return container
@@ -532,23 +527,23 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(divider)
-
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.alignment = .right
+        titleLabel.alignment = .center
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let header = NSStackView(views: [spacer, titleLabel])
-        header.orientation = .horizontal
-        header.alignment = .centerY
-        header.spacing = 8
+        let back = NSButton(title: "‹ Back", target: self, action: #selector(showProjects))
+        back.bezelStyle = .rounded
+        back.focusRingType = .none
+        back.translatesAutoresizingMaskIntoConstraints = false
+        let settings = NSButton(image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings") ?? NSImage(), target: self, action: #selector(openProjectSettings))
+        settings.bezelStyle = .rounded
+        settings.toolTip = "Project Settings"
+        settings.translatesAutoresizingMaskIntoConstraints = false
+        let header = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(back)
+        header.addSubview(titleLabel)
+        header.addSubview(settings)
         container.addSubview(header)
 
         let contentPanel = ContentPanelView()
@@ -594,15 +589,13 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         logView.backgroundColor = .clear
 
         NSLayoutConstraint.activate([
-            divider.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            divider.topAnchor.constraint(equalTo: container.topAnchor),
-            divider.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1),
-
             header.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
             header.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
             header.topAnchor.constraint(equalTo: container.topAnchor, constant: columnTopInset),
             header.heightAnchor.constraint(equalToConstant: headerHeight),
+            back.leadingAnchor.constraint(equalTo: header.leadingAnchor), back.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            titleLabel.centerXAnchor.constraint(equalTo: header.centerXAnchor), titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            settings.trailingAnchor.constraint(equalTo: header.trailingAnchor), settings.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             contentPanel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: columnHorizontalInset),
             contentPanel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -columnHorizontalInset),
@@ -695,8 +688,15 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
             button.heightAnchor.constraint(equalToConstant: controlHeight).isActive = true
             button.tag = index
             button.contextMenu = projectMenu
+            button.selectForContextMenu = { [weak self] in
+                guard let self else { return }
+                self.store.select(project)
+                self.populateFields(project)
+            }
             projectStack.addArrangedSubview(button)
         }
+        let height = max(contentPanelHeight - 2 * contentVerticalInset, CGFloat(orderedProjects.count) * (controlHeight + buttonVerticalSpacing) - buttonVerticalSpacing)
+        projectStack.setFrameSize(NSSize(width: columnContentWidth, height: height))
     }
 
     private func clearFields() {
@@ -1180,6 +1180,13 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         let project = orderedProjects[row]
         store.select(project)
         reloadProjects()
+        projectsPage?.isHidden = true
+        actionsPage?.isHidden = false
+    }
+
+    @objc private func showProjects() {
+        actionsPage?.isHidden = true
+        projectsPage?.isHidden = false
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -1201,7 +1208,7 @@ final class ContentPanelView: NSView {
     private func setup() {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 16
         layer?.masksToBounds = true
     }
 }
@@ -1287,14 +1294,14 @@ class GlassButton: NSControl {
         effectView.blendingMode = .withinWindow
         effectView.state = .active
         effectView.wantsLayer = true
-        effectView.layer?.cornerRadius = 8
+        effectView.layer?.cornerRadius = 16
         effectView.layer?.masksToBounds = true
         effectView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(effectView)
 
         dimView.wantsLayer = true
         dimView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.5).cgColor
-        dimView.layer?.cornerRadius = 8
+        dimView.layer?.cornerRadius = 16
         dimView.layer?.masksToBounds = true
         dimView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(dimView)
@@ -1308,6 +1315,7 @@ class GlassButton: NSControl {
         addSubview(titleLabel)
 
         setAccessibilityRole(.button)
+        setAccessibilityElement(true)
         setAccessibilityLabel(title)
 
         NSLayoutConstraint.activate([
@@ -1344,11 +1352,10 @@ class GlassButton: NSControl {
 
 final class ProjectButton: GlassButton {
     var contextMenu: NSMenu?
+    var selectForContextMenu: (() -> Void)?
 
     override func rightMouseDown(with event: NSEvent) {
-        if let action {
-            NSApp.sendAction(action, to: target, from: self)
-        }
+        selectForContextMenu?()
         if let contextMenu {
             contextMenu.items.forEach { $0.isEnabled = true }
             NSMenu.popUpContextMenu(contextMenu, with: event, for: self)
@@ -1368,6 +1375,7 @@ final class AddProjectButton: NSControl {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         setAccessibilityRole(.button)
+        setAccessibilityElement(true)
         setAccessibilityLabel("Add Project")
     }
 
@@ -1423,6 +1431,7 @@ final class PowerButton: NSControl {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         setAccessibilityRole(.button)
+        setAccessibilityElement(true)
         setAccessibilityLabel("App Controls")
     }
 

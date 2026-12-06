@@ -32,10 +32,11 @@ The package installs `GitBar.app` into `/Applications`. Installer packages are l
 
 ## Behavior
 
-- Clicking the menu bar icon opens both columns at once.
-- The left column lists projects, sorted by most recently used.
-- The most recently used project is selected by default.
-- The right column runs actions for the selected project.
+- Opening GitBar from Spotlight or its Control Center button shows a centered panel.
+- The project list is sorted by most recently used; selecting a project opens its actions.
+- Back returns to the project list, and project settings open inside the same panel.
+- Closing the panel keeps GitBar and its started local servers running in the background.
+- On macOS 26 or later, add GitBar to Control Center to open the panel without a menu bar icon.
 - Commands run in the background through `/bin/zsh -lc`.
 - Terminal is not opened or controlled visually.
 

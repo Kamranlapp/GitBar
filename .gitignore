@@ -4,3 +4,4 @@
 GitBar.app/
 *.pkg
 *.dSYM/
+control/*.xcodeproj/xcuserdata/
