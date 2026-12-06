@@ -5,13 +5,13 @@ private let rightColumnWidth: CGFloat = 310
 private let popoverWidth = columnWidth
 private let columnContentWidth: CGFloat = columnWidth - 20
 private let projectButtonWidth: CGFloat = columnContentWidth
-private let actionButtonWidth: CGFloat = 270
+private let actionButtonWidth: CGFloat = projectButtonWidth
 private let controlHeight: CGFloat = 32
 private let buttonVerticalSpacing: CGFloat = 6
 private let actionButtonCount: CGFloat = 8
 private let contentVerticalInset: CGFloat = 8
-private let headerHeight: CGFloat = 18
-private let headerContentSpacing: CGFloat = 10
+private let headerHeight: CGFloat = 24
+private let headerContentSpacing: CGFloat = 4
 private let columnHorizontalInset: CGFloat = 10
 private let columnTopInset: CGFloat = 14
 private let columnBottomInset: CGFloat = 12
@@ -301,9 +301,11 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
 
         let title = NSTextField(labelWithString: "Settings")
         title.font = .systemFont(ofSize: 13, weight: .semibold)
-        title.alignment = .right
+        title.alignment = .center
         title.translatesAutoresizingMaskIntoConstraints = false
         settingsOverlay.addSubview(title)
+        let backButton = headerButton("chevron.left", description: "Back", action: #selector(closeProjectSettings))
+        settingsOverlay.addSubview(backButton)
 
         let contentPanel = ContentPanelView()
         contentPanel.translatesAutoresizingMaskIntoConstraints = false
@@ -329,11 +331,7 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         ]
         settingRows.forEach { settingsStack.addArrangedSubview($0) }
 
-        let doneButton = actionButton("‹ Back", #selector(closeProjectSettings))
-        doneButton.translatesAutoresizingMaskIntoConstraints = false
-
         contentPanel.addSubview(settingsStack)
-        contentPanel.addSubview(doneButton)
 
         NSLayoutConstraint.activate([
             settingsOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -341,10 +339,12 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
             settingsOverlay.topAnchor.constraint(equalTo: view.topAnchor),
             settingsOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            title.leadingAnchor.constraint(equalTo: settingsOverlay.leadingAnchor, constant: 14),
-            title.trailingAnchor.constraint(equalTo: settingsOverlay.trailingAnchor, constant: -14),
+            title.centerXAnchor.constraint(equalTo: settingsOverlay.centerXAnchor),
+            title.widthAnchor.constraint(equalToConstant: 120),
             title.topAnchor.constraint(equalTo: settingsOverlay.topAnchor, constant: columnTopInset),
             title.heightAnchor.constraint(equalToConstant: headerHeight),
+            backButton.leadingAnchor.constraint(equalTo: settingsOverlay.leadingAnchor, constant: 14),
+            backButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
 
             contentPanel.leadingAnchor.constraint(equalTo: settingsOverlay.leadingAnchor, constant: columnHorizontalInset),
             contentPanel.trailingAnchor.constraint(equalTo: settingsOverlay.trailingAnchor, constant: -columnHorizontalInset),
@@ -353,10 +353,7 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
 
             settingsStack.leadingAnchor.constraint(equalTo: contentPanel.leadingAnchor, constant: contentVerticalInset),
             settingsStack.trailingAnchor.constraint(equalTo: contentPanel.trailingAnchor, constant: -contentVerticalInset),
-            settingsStack.topAnchor.constraint(equalTo: contentPanel.topAnchor, constant: contentVerticalInset),
-
-            doneButton.trailingAnchor.constraint(equalTo: contentPanel.trailingAnchor, constant: -contentVerticalInset),
-            doneButton.bottomAnchor.constraint(equalTo: contentPanel.bottomAnchor, constant: -contentVerticalInset)
+            settingsStack.topAnchor.constraint(equalTo: contentPanel.topAnchor, constant: contentVerticalInset)
         ])
     }
 
@@ -531,12 +528,8 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         titleLabel.alignment = .center
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let back = NSButton(title: "‹ Back", target: self, action: #selector(showProjects))
-        back.bezelStyle = .rounded
-        back.focusRingType = .none
-        back.translatesAutoresizingMaskIntoConstraints = false
-        let settings = NSButton(image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings") ?? NSImage(), target: self, action: #selector(openProjectSettings))
-        settings.bezelStyle = .rounded
+        let back = headerButton("chevron.left", description: "Back", action: #selector(showProjects))
+        let settings = headerButton("gearshape", description: "Settings", action: #selector(openProjectSettings))
         settings.toolTip = "Project Settings"
         settings.translatesAutoresizingMaskIntoConstraints = false
         let header = NSView()
@@ -618,6 +611,22 @@ final class PopoverViewController: NSViewController, NSTextFieldDelegate, NSMenu
         field.action = #selector(fieldChanged)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    private func headerButton(_ symbol: String, description: String, action: Selector) -> NSButton {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: description)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .medium))
+        let button = NSButton(image: image ?? NSImage(), target: self, action: action)
+        button.imagePosition = .imageOnly
+        button.toolTip = description
+        button.contentTintColor = NSColor.labelColor.withAlphaComponent(0.85)
+        button.isBordered = false
+        button.focusRingType = .none
+        button.wantsLayer = true
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        return button
     }
 
     private func labeledField(_ label: String, _ control: NSView) -> NSView {

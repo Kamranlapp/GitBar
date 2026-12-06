@@ -7,12 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		6FBF0CCB1FE710FA71AD970C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA28921F8DA043C0E5A45C4F /* Assets.xcassets */; };
 		EB2C85322A8F5654BEE48CD3 /* Control.swift in Sources */ = {isa = PBXBuildFile; fileRef = B75CBDE185012CB60650680B /* Control.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		5D1D2F9BA5E757E10B32BF6B /* GitBarControls.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = GitBarControls.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B75CBDE185012CB60650680B /* Control.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Control.swift; sourceTree = "<group>"; };
+		DA28921F8DA043C0E5A45C4F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -27,6 +29,7 @@
 		D132F48E85FCBBCC37CE4EFF = {
 			isa = PBXGroup;
 			children = (
+				DA28921F8DA043C0E5A45C4F /* Assets.xcassets */,
 				B75CBDE185012CB60650680B /* Control.swift */,
 				16DEBB0382541C774F3487E0 /* Products */,
 			);
@@ -40,6 +43,7 @@
 			buildConfigurationList = 4EB8C18BA47E3A348C6454BB /* Build configuration list for PBXNativeTarget "GitBarControls" */;
 			buildPhases = (
 				CD04547A299909C1698F22F5 /* Sources */,
+				F602AC5D8B2ED5216180B37F /* Resources */,
 			);
 			buildRules = (
 			);
@@ -81,6 +85,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		F602AC5D8B2ED5216180B37F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6FBF0CCB1FE710FA71AD970C /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		CD04547A299909C1698F22F5 /* Sources */ = {
@@ -155,7 +170,7 @@
 			buildSettings = {
 				CODE_SIGNING_ALLOWED = NO;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1.0.5;
+				CURRENT_PROJECT_VERSION = 1.2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -163,7 +178,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.5;
+				MARKETING_VERSION = 1.2;
 				PRODUCT_BUNDLE_IDENTIFIER = local.gitbar.controls;
 				PRODUCT_NAME = GitBarControls;
 				SDKROOT = macosx;
@@ -240,7 +255,7 @@
 			buildSettings = {
 				CODE_SIGNING_ALLOWED = NO;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1.0.5;
+				CURRENT_PROJECT_VERSION = 1.2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -248,7 +263,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.5;
+				MARKETING_VERSION = 1.2;
 				PRODUCT_BUNDLE_IDENTIFIER = local.gitbar.controls;
 				PRODUCT_NAME = GitBarControls;
 				SDKROOT = macosx;

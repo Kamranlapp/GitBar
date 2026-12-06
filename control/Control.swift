@@ -22,7 +22,7 @@ struct OpenGitBarControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "local.gitbar.open") {
             ControlWidgetButton(action: OpenGitBarIntent()) {
-                Label("Open GitBar", systemImage: "chevron.left.forwardslash.chevron.right")
+                Label { Text("Open GitBar") } icon: { Image("Gorilla") }
             }
         }
         .displayName("GitBar")

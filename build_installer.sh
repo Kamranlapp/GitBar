@@ -7,7 +7,7 @@ PKG="$ROOT/GitBarInstaller.pkg"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gitbar-installer.XXXXXX")"
 STAGE_DIR="$TMP_DIR/payload"
 COMPONENT_PKG="$TMP_DIR/GitBar-component.pkg"
-VERSION="${GITBAR_VERSION:-1.0.5}"
+VERSION="${GITBAR_VERSION:-1.2}"
 INSTALLER_SIGN_ID="${GITBAR_INSTALLER_SIGN_ID:-Developer ID Installer: Kamran Akh (YLAH9S8V4W)}"
 
 cleanup() {

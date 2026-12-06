@@ -1,0 +1,1 @@
+Symbol template guides are adapted from Open Symbols / SymbolKit, with the original artwork replaced by the GitBar gorilla outline. The Open Symbols Feather symbols are distributed under the MIT license: https://github.com/OrchardKit/open-symbols/blob/main/feather/LICENSE

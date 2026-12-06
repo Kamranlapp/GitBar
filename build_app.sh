@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP="$ROOT/GitBar.app"
 BUILD_DIR="${GITBAR_BUILD_DIR:-/private/tmp/gitbar-build-$UID}"
 EXEC="$BUILD_DIR/release/GitBar"
-VERSION="${GITBAR_VERSION:-1.0.5}"
+VERSION="${GITBAR_VERSION:-1.2}"
 APP_SIGN_ID="${GITBAR_APP_SIGN_ID:-Developer ID Application: Kamran Akh (YLAH9S8V4W)}"
 
 cd "$ROOT"
